@@ -845,9 +845,10 @@ export function Chat({
 			if (!prepared.content.text.trim() && !prepared.content.images.length) throw new Error("Message text or images are required. Your input has been kept.");
 			if (beforePost && !beforePost(captured)) { attempt.cancel(); return false; }
 			draftRef.current = captured;
-			const accepted = () => { if (composerEditRevision.current === capturedRevision && textRef.current.trim() === captured) applyText(""); openingAccepted?.(); attempt.accepted(); };
+			const steering = busyRef.current;
+			const accepted = () => { if (composerEditRevision.current === capturedRevision && textRef.current.trim() === captured) applyText(""); if (!steering) playSoundEffect("message-sent"); openingAccepted?.(); attempt.accepted(); };
 			attempt.deliver();
-			if (busyRef.current) return steer(prepared.content.text, prepared.content.images, accepted, attempt.refused);
+			if (steering) return steer(prepared.content.text, prepared.content.images, accepted, attempt.refused);
 			return send({ type: "text", text: prepared.content.text, ...(prepared.content.images.length ? { images: prepared.content.images.map(image => ({ ...image })) } : {}) }, accepted, undefined, attempt.refused);
 		});
 	};
@@ -865,7 +866,6 @@ export function Chat({
 		setOpeningError(false);
 		draftRef.current = prompt; // The existing 503 flow must restore it too.
 		void prepareText(captureNative ? undefined : prompt, () => {
-			playSoundEffect("message-sent");
 			clearOpeningPrompt(chatId);
 			openingDraftRef.current = null;
 			if (draftRef.current === submitted) draftRef.current = null;
@@ -1588,36 +1588,9 @@ export function Chat({
 	});
 
 	const onSend = () => {
-		if (!isInteractionScopeEligible(sessionFindScopeRef.current, controller) || submissionRunner.occupied || pending || compacting) return;
-		/* FINISH DICTATION FIRST (owner, 2026-10-01): a learner who keeps
-		 * talking right through Enter must not lose the tail — stop the run,
-		 * let the last finals land in the composer, then send the REF value
-		 * (the flush lands via setState, invisible to this closure). */
-		if (!dictation.active) {
-			doSteerOrSend();
-			return;
-		}
-		void dictation.finish().then(doSteerOrSend);
-	};
-	const doSend = () => {
-		if (busy || pending || compacting) return;
-		const t = textRef.current.trim();
-		if (!t) return;
-		if (zeroKeys) {
-			setSetupOpen(true);
-			return;
-		}
-		if (selectedModelUnavailable(catalog, selectedModel)) {
-			openModelPicker();
-			return; // No optimistic send and no change to the learner's draft.
-		}
-		if (openingDraftRef.current !== null) {
-			deliverOpeningPrompt(t);
-			return;
-		}
-		draftRef.current = t; // the refusal flow's preserve-and-replay seam
-		applyText("");
-		void send({ type: "text", text: t }, () => playSoundEffect("message-sent"));
+		if (!isInteractionScopeEligible(sessionFindScopeRef.current, controller) || submissionRunner.occupied) return;
+		if (openingDraftRef.current !== null) { deliverOpeningPrompt(textRef.current.trim(), true); return; }
+		void prepareText();
 	};
 
 	/* STEER VS SEND (owner arc 2026-10-03): a send while a turn runs steers
