@@ -60,7 +60,7 @@ describe("pdf-reader source paths", () => {
 	const originalUserProfile = process.env.USERPROFILE;
 
 	before(() => {
-		home = fs.mkdtempSync(path.join(os.tmpdir(), "lh-pdf-home-"));
+		home = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "lh-pdf-home-")));
 		const target = path.join(home, relativePath);
 		fs.mkdirSync(path.dirname(target), { recursive: true });
 		fs.copyFileSync(FIXTURE, target);
@@ -76,10 +76,10 @@ describe("pdf-reader source paths", () => {
 		fs.rmSync(home, { recursive: true, force: true });
 	});
 
-	for (const kind of ["absolute", "home-relative"] as const) {
+	for (const kind of ["absolute", "home-relative", "tilde"] as const) {
 		it(`${kind} path reaches text tools and rendering as the same absolute path`, async () => {
 			const absolutePath = path.join(home, relativePath);
-			const inputPath = kind === "absolute" ? absolutePath : relativePath;
+			const inputPath = { absolute: absolutePath, "home-relative": relativePath, tilde: `~/${relativePath}` }[kind];
 			assert.equal(os.homedir(), home);
 			assert.notEqual(path.resolve(relativePath), absolutePath, "cwd is not the learner's home");
 			const headless = fakeHeadless();
@@ -127,6 +127,23 @@ describe("pdf-reader source paths", () => {
 });
 
 describe("pdf-reader loop (faux engine)", () => {
+	it("continues past fourteen tool turns to the natural final brief", async () => {
+		const engine = fauxEngine([
+			fauxAssistantMessage([fauxToolCall("pdf_extract", { pages: "1" }, { id: "read" })], { stopReason: "toolUse" }),
+			...Array.from({ length: 14 }, (_, index) => fauxAssistantMessage([
+				fauxText(`Progress ${index}, not the final brief.`),
+				fauxToolCall("pdf_info", {}, { id: `info_${index}` }),
+			], { stopReason: "toolUse" })),
+			fauxAssistantMessage("Final brief from page 1 (p. 1)."),
+		]);
+		let calls = 0;
+		const result = await runPdfReaderAgent({ path: FIXTURE, question: "Read page one" }, { engine, onUsage: () => calls++ });
+		assert.equal(result.brief, "Final brief from page 1 (p. 1).");
+		assert.equal(calls, 16);
+		assert.deepEqual(result.pagesRead, [1]);
+		assert.deepEqual(result.pagesConsulted, [1]);
+	});
+
 	it("triage → extract → final brief: pagesConsulted tracks the extract", async () => {
 		const engine = fauxEngine([
 			fauxAssistantMessage([fauxToolCall("pdf_info", {}, { id: "i1" })], { stopReason: "toolUse" }),
