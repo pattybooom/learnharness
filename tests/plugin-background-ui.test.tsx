@@ -7,7 +7,7 @@ import { pluginBackgroundPart } from "../components/artifacts/plugin-worker-card
 import { SubagentSteerCard } from "../components/artifacts/steer-card.tsx";
 import { DispatchCard } from "../components/artifacts/dispatch-card.tsx";
 import { JobsContext } from "../components/jobs-context.ts";
-import { ToolPartRenderer } from "../components/plugin-renderers.tsx";
+import { ToolPartRenderer, transcriptToolDisplay } from "../components/plugin-renderers.tsx";
 import { PluginWorkerResultSurface } from "../components/plugin-worker-result.tsx";
 import { ActivitySection, toBlobs, type FeedJob } from "../components/activity-dock.tsx";
 import { buildAbortSteer, buildSubagentSteer, projectView, type LhMarkerMessage, type LhViewPart, type PluginBackgroundResult } from "../src/core/index.ts";
@@ -101,6 +101,20 @@ describe("default plugin worker transcript presentation", () => {
 		assert.match(unrelated, /tool-call-card/); assert.doesNotMatch(unrelated, /dispatch-card/);
 	});
 
+	it("uses ACK details first and shares one job lookup between the transcript and its tool renderer", () => {
+		let jobReads = 0;
+		const jobs = [{ ...job, get kind() { jobReads++; return job.kind; } }];
+		assert.equal(transcriptToolDisplay(ack, [], jobs), "visible");
+		assert.equal(jobReads, 0, "an ACK does not inspect the jobs snapshot");
+
+		const withoutAck = { ...ack, result: undefined };
+		assert.equal(transcriptToolDisplay(withoutAck, [], jobs), "visible");
+		assert.equal(transcriptToolDisplay({ ...withoutAck, toolCallId: "unrelated" }, [], jobs), "plain-tool");
+		assert.match(renderToStaticMarkup(<JobsContext.Provider value={jobs}><ToolPartRenderer part={withoutAck} /></JobsContext.Provider>), /dispatch-card/);
+		assert.equal(jobReads, 1, "the transcript and renderer index the same snapshot only once");
+		assert.equal(transcriptToolDisplay(withoutAck, [], [{ ...job, toolCallId: "new-snapshot" }]), "plain-tool");
+	});
+
 	it("keeps ordinary sync tools and unsuccessful/non-ACK details generic", () => {
 		const fixtures: Array<NonNullable<LhViewPart["result"]>["details"]> = [undefined, null, { answer: 42 }, { jobId: job.id }, { dispatched: true }, { jobId: 12, dispatched: true }, { jobId: job.id, dispatched: false }];
 		for (const details of fixtures) {
@@ -153,7 +167,8 @@ describe("plugin background job labels", () => {
 		const active = renderToStaticMarkup(<JobsContext.Provider value={[job]}><DispatchCard kind="plugin" toolCallId="original-call" /></JobsContext.Provider>);
 		assert.match(active, /Source checker/);
 		for (const status of ["pending", "delivered"] as const) {
-			const done = renderToStaticMarkup(<JobsContext.Provider value={[{ ...job, status: "done", result, delivery: { kind: "result", status } }]}><DispatchCard kind="plugin" toolCallId="original-call" /></JobsContext.Provider>);
+			const completed: FeedJob = { ...job, status: "done", result, delivery: { kind: "result", status } };
+			const done = renderToStaticMarkup(<JobsContext.Provider value={[completed]}><DispatchCard kind="plugin" toolCallId="original-call" /></JobsContext.Provider>);
 			assert.match(done, /Source checker/); assert.match(done, /finished/);
 			assert.doesNotMatch(done, /delivered|dispatch-card/);
 		}
